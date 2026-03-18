@@ -1,0 +1,107 @@
+library(zoo)
+library(tidyverse)
+library(haven)
+library(did)
+
+didr1$STUDY_ID_num <- as.integer(factor(didr1$STUDY_ID))
+
+
+# 1) Make sure enc_date is a real Date
+didr1$enc_date <- as.Date(didr1$enc_date)
+
+# 2) Convert to year-month
+ym <- as.yearmon(c$enc_date)
+
+# 3) Monthly index: earliest month = 1, next month = 2, etc.
+didr1$period <- match(ym, sort(unique(ym)))
+
+
+didr1$g <- as.integer(didr1$g)
+didr1$period <- as.integer(didr1$period)
+setdiff(unique(didr1$g[didr1$g > 0]),unique(didr1$period))
+# estimate group-time average treatment effects using att_gt method
+
+didr1 <- didr1 %>%
+  group_by(STUDY_ID_num) %>%
+  mutate(g = ifelse(any(treatment == 1),
+                    min(period[treatment == 1], na.rm = TRUE),
+                    0L)) %>%
+  ungroup()
+
+
+sub_didr2 <- didr1[,c("STUDY_ID_num", "g","period","numerator_MONYR_outpt" )]
+saveRDS(sub_didr2, "sub_didr2.rds")
+
+sub_didr2 <- readRDS("sub_didr2.rds")
+
+
+mrap_attgt_outpt <- att_gt(yname = "numerator_MONYR_outpt",
+                           tname = "period",
+                           idname = "STUDY_ID_num",
+                           gname = "g",
+                           xformla = ~1,
+                           data = sub_didr2,
+                           control_group = "nevertreated",
+                           allow_unbalanced_panel = TRUE,
+                           est_method = "reg", base_period = "universal"
+)
+
+summary(mrap_attgt_outpt)
+
+sink("mrap_attgt_outpt_summary.txt")
+summary(mrap_attgt_outpt)
+sink()
+
+write.csv(
+  data.frame(
+    Group = mrap_attgt_outpt$group,
+    Time = mrap_attgt_outpt$t,
+    ATT = mrap_attgt_outpt$att,
+    SE = mrap_attgt_outpt$se,
+    CI = mrap_attgt_outpt$c
+  ),
+  "mrap_attgt_outpt.csv",
+  row.names = FALSE
+)
+
+
+
+saveRDS(mrap_attgt_outpt, "mrap_attgt_outpt.rds")
+save.image("mrap_attgt.RData")
+
+did_outpt_summary <- summary(mrap_attgt_outpt)
+saveRDS(did_outpt_summary, "did_outpt_summary.rds")
+
+
+
+write.csv(did_outpt_summary$att, "did_outpt_summary.csv")
+
+agg_dynamic <- aggte(mrap_attgt_outpt, type= "dynamic")
+pdf("MRAP_DID_plot.pdf", height = 8, width = 10,useDingbats = FALSE)
+
+plot(
+  agg_dynamic$egt,
+  agg_dynamic$att.egt,
+  type = "b",
+  xlab = "Event Time",
+  ylab = "ATT",
+  main = "Dynamic Treatment Effects"
+)
+
+
+dev.off()
+saveRDS(agg_dynamic , "agg_dynamic.rds")
+sink("aggte_summary.txt")
+summary(agg_dynamic)
+sink()
+#agg_dynamic <- aggte(mrap_attgt_hosp, type = "dynamic")
+
+write.csv(
+  data.frame(
+    event_time = agg_dynamic$egt,
+    ATT = agg_dynamic$att.egt,
+    SE = agg_dynamic$se.egt
+  ),
+  "aggte_dynamic.csv",
+  row.names = FALSE
+)
